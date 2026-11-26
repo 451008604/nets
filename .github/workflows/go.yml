@@ -2,6 +2,9 @@ name: Go checks
 on:
   push:
   pull_request:
+  schedule:
+    # New advisories appear without any code change, so rescan weekly.
+    - cron: '17 3 * * 1'
 permissions:
   contents: read
 jobs:
@@ -11,7 +14,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          # Track the latest 1.26 patch release so standard-library fixes are picked up.
+          go-version: '1.26'
+          check-latest: true
           cache-dependency-path: '**/go.sum'
       - run: go test -race -cover -timeout=60s ./...
       - run: go vet ./...
@@ -20,4 +25,19 @@ jobs:
       - run: go build -o /tmp/nets-server ./...
         working-directory: test/server
       - run: go build -o /tmp/nets-client ./...
+        working-directory: test/client
+  govulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          check-latest: true
+          cache-dependency-path: '**/go.sum'
+      - run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - run: govulncheck ./...
+      - run: govulncheck ./...
+        working-directory: test/server
+      - run: govulncheck ./...
         working-directory: test/client

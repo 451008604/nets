@@ -1,23 +1,24 @@
 module github.com/451008604/nets
 
-go 1.24.13
+go 1.26.2
 
 require (
-	github.com/451008604/shard-map v1.2.0
-	github.com/gorilla/websocket v1.5.3
-	github.com/xtaci/kcp-go v5.4.20+incompatible
-	google.golang.org/protobuf v1.31.0
+	github.com/451008604/shard-map v1.3.1
+	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
+	github.com/xtaci/kcp-go/v5 v5.7.8
+	google.golang.org/protobuf v1.36.12
 )
 
 require (
-	github.com/klauspost/cpuid/v2 v2.2.8 // indirect
-	github.com/klauspost/reedsolomon v1.12.3 // indirect
+	github.com/emmansun/gmsm v0.45.3 // indirect
+	github.com/juju/ratelimit v1.0.2 // indirect
+	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
+	github.com/klauspost/reedsolomon v1.14.2 // indirect
+	github.com/kr/pretty v0.3.1 // indirect
+	github.com/pion/transport/v5 v5.1.5 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
-	github.com/templexxx/cpufeat v0.0.0-20180724012125-cef66df7f161 // indirect
-	github.com/templexxx/xor v0.0.0-20191217153810-f85b25db303b // indirect
-	github.com/tjfoc/gmsm v1.4.1 // indirect
-	github.com/xtaci/lossyconn v0.0.0-20200209145036-adba10fffc37 // indirect
-	golang.org/x/crypto v0.45.0 // indirect
-	golang.org/x/net v0.47.0 // indirect
-	golang.org/x/sys v0.38.0 // indirect
+	github.com/puzpuzpuz/xsync/v4 v4.5.0 // indirect
+	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
 )
