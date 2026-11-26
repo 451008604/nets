@@ -82,8 +82,6 @@ func main() {
 	})
 	// 3. (Optional) Set connection close hook function / 3. (可选) 设置连接断开时Hook函数
 	nets.GetInstanceConnManager().SetConnClosed(func(conn nets.IConnection) {
-		// 设置3-5秒随机延迟
-		// time.Sleep(time.Second * time.Duration(rand.Intn(3)+3))
 		atomic.AddInt32(&stats.flagClosed, 1)
 	})
 	// 4. (Optional) Set filter. Return false to drop message / 4. (可选) 设置过滤器。返回 false 则丢弃消息

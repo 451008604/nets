@@ -358,16 +358,13 @@ func main() {
 				}
 			}(c)
 
-			// Send Message periodically / 周期性发送消息
-			// for {
+			// Send Message / 发送消息
 			if err3 := c.Write(int16(*msgId), []byte(*msgData)); err3 != nil {
 				slog.Error("write failed", "index", idx, "err", err3)
 				_ = c.Close()
 				return
 			}
 			atomic.AddInt32(&sendCount, 1)
-			// time.Sleep(time.Second) // 每秒发送一次
-			// }
 		}(i)
 	}
 	wg.Wait()

@@ -9,11 +9,6 @@ services:
             - "17003:17003"
             - "17004:17004"
             - "16060:6060"
-#        healthcheck:
-#            test: [ "CMD-SHELL", "grep -q ':17AC .* 0A ' /proc/net/tcp*" ]
-#            interval: 1s
-#            timeout: 1s
-#            retries: 5
         networks:
             - nets-test
         restart: unless-stopped
@@ -40,9 +35,6 @@ services:
         deploy:
             replicas: 10
         command: [ "/app/client", "-server", "server", "-proto", "ws", "-conn", "5000" ]
-#        depends_on:
-#            server:
-#                condition: service_healthy
         networks:
             - nets-test
         sysctls:

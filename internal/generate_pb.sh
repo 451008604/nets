@@ -4,7 +4,7 @@
 # shellcheck disable=SC2035
 
 # 生产 pb.go 文件
-protoc --go_out=./ --go_opt=paths=source_relative --go-grpc_out=./ --go_opt=paths=source_relative *.proto
+protoc --go_out=./ --go_opt=paths=source_relative *.proto
 
 # 使用 sed 指令删除所有 'omitempty'
 OS=$(uname)
