@@ -31,7 +31,7 @@ func serveConnections(ctx context.Context, listener net.Listener, factory func(n
 	}
 }
 
-func serveHTTP(ctx context.Context, r *ServerManager, conf ServerConf, handler http.Handler) error {
+func serveHTTP(ctx context.Context, r *ServerManager, protocol string, conf ServerConf, handler http.Handler) error {
 	if conf.Port == 0 || ctx.Err() != nil {
 		return nil
 	}
@@ -40,6 +40,7 @@ func serveHTTP(ctx context.Context, r *ServerManager, conf ServerConf, handler h
 		return err
 	}
 	defer listener.Close()
+	warnIfPlaintext(r.config.Logger, protocol, conf)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	timeout := time.Duration(r.config.AppConf.ConnRWTimeOut) * time.Second

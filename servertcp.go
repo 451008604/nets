@@ -42,6 +42,7 @@ func (s *serverTCP) Serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	warnIfPlaintext(s.manager.config.Logger, "TCP", s.manager.config.AppConf.ServerTCP)
 	return serveConnections(ctx, listener, func(conn net.Conn) IConnection {
 		if tlsConfig != nil {
 			conn = tls.Server(conn, tlsConfig)

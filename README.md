@@ -188,6 +188,30 @@ func main() {
 - `MaxFlowSecond` 是每个连接的固定时间窗口限流：-1 关闭限流，0 拒绝全部消息。HTTP 每个请求对应一个连接对象，持续的客户端限流应由网关或业务 Filter 实现。
 - 工作池每个任务独立恢复 panic。`Stop()` 拒绝新任务并处理完已接收队列；业务应响应上下文取消。公开 `Submit` / `SubmitWithWorker` 仍等待队列空位；不要在任务中向同一 worker 的满队列做阻塞提交，也不要在池内任务调用同一个工作池的阻塞 `Stop()`，可调用 ServerManager 的非阻塞 `Stop()`。
 
+## 生产环境推荐配置
+
+默认配置以“开箱即用”为目标：四个协议全部开启、监听所有网卡、明文传输、不限流、使用 JSON。上线前建议逐项确认：
+
+| 配置项 | 默认值 | 建议 |
+|:--|:--|:--|
+| `TLSCertPath` / `TLSKeyPath` | 未配置（明文） | 对外服务必须配置。监听非回环地址且未配置 TLS 时，启动会输出 `listening without TLS` 警告 |
+| `ServerXXX.Port` | 17001 ~ 17004 全开 | 不用的协议设为 `0` 关闭，减少暴露面 |
+| `ServerXXX.Address` | `""`（所有网卡） | 只在需要的网卡上监听；仅本机访问用 `127.0.0.1` |
+| `ProtocolIsJson` | `true` | 建议 `false`（Protobuf），基准测试中解码约快 8 倍。客户端必须使用相同编码 |
+| `MaxFlowSecond` | `-1`（不限流） | 按业务设置每连接每秒上限；`0` 会拒绝全部消息 |
+| `MaxPackSize` | `4096` | 设为最大合法消息的大小，上限 65535 |
+| `ConnRWTimeOut` | `30` 秒 | 每次读取的期限，同时约束 TLS 握手和 HTTP 超时；客户端心跳间隔要小于它 |
+| `MaxConn` | `100000` | 所有协议（含 HTTP 请求）共享，按文件描述符上限和内存设置 |
+
+```go
+conf := nets.GetServerConf()
+conf.ProtocolIsJson = false
+conf.MaxFlowSecond = 50
+conf.ServerTCP = nets.ServerConf{Address: "0.0.0.0", Port: 17001, TLSCertPath: "server-cert.pem", TLSKeyPath: "server-key.pem"}
+conf.ServerKCP.Port, conf.ServerWS.Port, conf.ServerHTTP.Port = 0, 0, 0 // 关闭不用的协议
+manager, err := nets.NewServerManager(&nets.CustomServer{AppConf: conf})
+```
+
 ## TLS 配置与客户端
 
 ```go

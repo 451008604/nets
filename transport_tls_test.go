@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net"
 	"os"
@@ -340,3 +341,59 @@ func TestStreamTLSInvalidCertificateStopsSibling(t *testing.T) {
 		}
 	}
 }
+
+func TestPlaintextWarningOnlyForReachableAddresses(t *testing.T) {
+	cases := []struct {
+		name string
+		conf ServerConf
+		warn bool
+	}{
+		{"all interfaces", ServerConf{Port: 17001}, true},
+		{"public IPv4", ServerConf{Address: "0.0.0.0", Port: 17001}, true},
+		{"LAN address", ServerConf{Address: "192.168.1.10", Port: 17001}, true},
+		{"IPv4 loopback", ServerConf{Address: "127.0.0.1", Port: 17001}, false},
+		{"IPv6 loopback", ServerConf{Address: "::1", Port: 17001}, false},
+		{"localhost", ServerConf{Address: "LocalHost", Port: 17001}, false},
+		{"TLS on all interfaces", ServerConf{Port: 17001, TLSCertPath: "c.pem", TLSKeyPath: "k.pem"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			warnIfPlaintext(slog.New(slog.NewTextHandler(&logs, nil)), "TCP", tc.conf)
+			if got := strings.Contains(logs.String(), "without TLS"); got != tc.warn {
+				t.Fatalf("warned=%v, want %v: %q", got, tc.warn, logs.String())
+			}
+		})
+	}
+}
+
+func TestServeLogsPlaintextWarning(t *testing.T) {
+	var logs syncBuffer
+	port := availablePort(t, false)
+	conf := GetServerConf()
+	conf.ServerTCP, conf.ServerKCP, conf.ServerWS, conf.ServerHTTP = ServerConf{Address: "0.0.0.0", Port: port}, ServerConf{}, ServerConf{}, ServerConf{}
+	r, err := NewServerManager(&CustomServer{AppConf: conf, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	startTestServer(t, r, r.GetServerTCP())
+	retry(t, func() (net.Conn, error) {
+		return net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 100*time.Millisecond)
+	}).Close()
+	if !strings.Contains(logs.String(), "without TLS") || !strings.Contains(logs.String(), "protocol=TCP") {
+		t.Fatalf("missing plaintext warning: %q", logs.String())
+	}
+}
+
+// syncBuffer lets the server goroutines log while the test reads.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+func (b *syncBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); return b.buf.String() }

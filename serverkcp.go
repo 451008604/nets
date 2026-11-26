@@ -39,6 +39,7 @@ func (s *serverKCP) Serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	warnIfPlaintext(s.manager.config.Logger, "KCP", s.manager.config.AppConf.ServerKCP)
 	return serveConnections(ctx, listener, func(conn net.Conn) IConnection {
 		if session, ok := conn.(*kcp.UDPSession); ok {
 			session.SetStreamMode(true)

@@ -41,5 +41,5 @@ func (s *serverWS) Start() {
 	}
 }
 func (s *serverWS) Serve(ctx context.Context) error {
-	return serveHTTP(ctx, s.manager, s.manager.config.AppConf.ServerWS, s.handler())
+	return serveHTTP(ctx, s.manager, "WebSocket", s.manager.config.AppConf.ServerWS, s.handler())
 }

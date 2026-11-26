@@ -252,6 +252,9 @@ func getDefaultServerManager() *ServerManager {
 	if defaultServerManager == nil {
 		var err error
 		defaultServerManager, err = NewServerManager(defaultServer)
+		// Unreachable in practice: the built-in defaults are valid and ConfigureDefault
+		// only stores a configuration after NewServerManager has accepted it.
+		// The legacy getters cannot return an error, so a broken invariant panics.
 		if err != nil {
 			panic(fmt.Sprintf("nets: invalid default configuration: %v", err))
 		}

@@ -87,5 +87,5 @@ func (s *serverHTTP) Start() {
 	}
 }
 func (s *serverHTTP) Serve(ctx context.Context) error {
-	return serveHTTP(ctx, s.manager, s.manager.config.AppConf.ServerHTTP, s.handler())
+	return serveHTTP(ctx, s.manager, "HTTP", s.manager.config.AppConf.ServerHTTP, s.handler())
 }
