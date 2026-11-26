@@ -20,7 +20,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-func testServerManager(t *testing.T, change func(*AppConf)) *ServerManager {
+func testServerManager(t testing.TB, change func(*AppConf)) *ServerManager {
 	t.Helper()
 	conf := GetServerConf()
 	conf.WorkerPoolSize, conf.WorkerTaskMaxLen, conf.MaxMsgChanLen = 2, 4, 4
@@ -41,7 +41,7 @@ func testServerManager(t *testing.T, change func(*AppConf)) *ServerManager {
 	return r
 }
 
-func await[T any](t *testing.T, ch <-chan T) T {
+func await[T any](t testing.TB, ch <-chan T) T {
 	t.Helper()
 	select {
 	case value := <-ch:
@@ -193,7 +193,7 @@ func TestHTTPRequestContextAndInvalidEnvelope(t *testing.T) {
 	}
 }
 
-func tcpPair(t *testing.T) (*net.TCPConn, net.Conn) {
+func tcpPair(t testing.TB) (*net.TCPConn, net.Conn) {
 	t.Helper()
 	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {

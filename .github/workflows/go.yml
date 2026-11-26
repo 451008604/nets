@@ -20,12 +20,34 @@ jobs:
           cache-dependency-path: '**/go.sum'
       - run: go test -race -cover -timeout=60s ./...
       - run: go vet ./...
+      - name: Benchmark smoke run
+        run: go test -run '^$' -bench . -benchtime=1x ./...
       - run: go test -race -timeout=30s ./...
         working-directory: test/client
       - run: go build -o /tmp/nets-server ./...
         working-directory: test/server
       - run: go build -o /tmp/nets-client ./...
         working-directory: test/client
+  fuzz:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [FuzzDataPackUnPack, FuzzDataPackRoundTrip, FuzzMessageDecode, FuzzStreamReader]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          check-latest: true
+          cache-dependency-path: '**/go.sum'
+      - run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime=30s .
+      - name: Upload failing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: testdata/fuzz
   govulncheck:
     runs-on: ubuntu-latest
     steps:

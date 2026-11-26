@@ -18,7 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-func availablePort(t *testing.T, udp bool) int {
+func availablePort(t testing.TB, udp bool) int {
 	t.Helper()
 	if udp {
 		conn, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -36,7 +36,7 @@ func availablePort(t *testing.T, udp bool) int {
 	return listener.Addr().(*net.TCPAddr).Port
 }
 
-func retry[T any](t *testing.T, operation func() (T, error)) T {
+func retry[T any](t testing.TB, operation func() (T, error)) T {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
@@ -51,7 +51,7 @@ func retry[T any](t *testing.T, operation func() (T, error)) T {
 	}
 }
 
-func startTestServer(t *testing.T, r *ServerManager, servers ...IServer) {
+func startTestServer(t testing.TB, r *ServerManager, servers ...IServer) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)

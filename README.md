@@ -227,6 +227,31 @@ go vet ./...
 
 回归测试覆盖分段读取、对象池所有权、JSON / Protobuf 实例隔离、同一管理器下四种协议收发与统一关闭、工作池 panic 与队列关闭、共享容量、启动失败以及 HTTP / 服务退出等待。
 
+### Fuzz 测试
+
+`fuzz_test.go` 对处理不可信输入的代码做模糊测试。`go test` 会把种子用例当普通测试运行；要做随机变异，需要逐个目标运行：
+
+```bash
+go test -run '^$' -fuzz '^FuzzStreamReader$' -fuzztime=60s .
+```
+
+| 目标 | 检查内容 |
+|:--|:--|
+| `FuzzDataPackUnPack` | 任意字节拆包不 panic，包头、长度上限与重新封包结果一致 |
+| `FuzzDataPackRoundTrip` | 上限内的负载封包再拆包不变，超限负载被拒绝 |
+| `FuzzMessageDecode` | JSON / Protobuf 封套解码不 panic，`msg_id` 不超过 uint16，重新编码稳定 |
+| `FuzzStreamReader` | 真实流式读取器不 panic、不挂起，分发的帧数与参考解析器一致 |
+
+发现的失败用例会写入 `testdata/fuzz/`，提交后会成为永久回归用例。
+
+### Benchmark
+
+```bash
+go test -run '^$' -bench . -benchmem .
+```
+
+覆盖封包 / 拆包、JSON 与 Protobuf 编解码、工作池提交、单连接 TCP 回显往返，以及 `BenchmarkTCPConnect`（每次操作新建连接、完成一次回显并关闭，以 `conns/s` 报告每秒新建连接数）。客户端与服务端在同一台机器上运行，结果只适合用来比较改动前后的变化。
+
 ---
 
 ## 🔧 分布式压测
