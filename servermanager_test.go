@@ -197,6 +197,73 @@ func TestStandaloneServerManagerStopsWorkerPool(t *testing.T) {
 	}
 }
 
+func TestDefaultManagerReleasesWorkerQueues(t *testing.T) {
+	for _, startPool := range []bool{false, true} {
+		name := "unused"
+		if startPool {
+			name = "used"
+		}
+		t.Run(name, func(t *testing.T) {
+			defaultServerManagerMu.Lock()
+			original := defaultServerManager
+			defaultServerManager = nil
+			defaultServerManagerMu.Unlock()
+			defer func() {
+				defaultServerManagerMu.Lock()
+				defaultServerManager = original
+				defaultServerManagerMu.Unlock()
+			}()
+
+			manager := GetInstanceServerManager()
+			var submitted int64
+			if startPool {
+				pool := GetInstanceWorkerPool()
+				if err := pool.Submit(func() {}); err != nil {
+					t.Fatal(err)
+				}
+				submitted = 1
+			}
+			if err := manager.Shutdown(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			closed := GetInstanceWorkerPool()
+			if tasks, signals := len(closed.workers), len(closed.space); tasks != 0 || signals != 0 {
+				t.Fatalf("shutdown retained %d task queues and %d wakeup channels", tasks, signals)
+			}
+			if s := closed.Stats(); s.ActiveWorkers != 0 || s.PendingTasks != 0 || s.TotalSubmitted != submitted {
+				t.Fatalf("closed pool stats = %+v, want no active or pending work and %d submitted", s, submitted)
+			}
+			if err := closed.Submit(func() {}); !errors.Is(err, ErrPoolClosed) {
+				t.Fatalf("submit after shutdown = %v, want ErrPoolClosed", err)
+			}
+			if closed.TrySubmitWithWorker(func() {}, -1) {
+				t.Fatal("closed pool accepted work")
+			}
+			closed.Stop()
+		})
+	}
+}
+
+func TestWorkerPoolFirstAccessDuringShutdown(t *testing.T) {
+	manager := testServerManager(t, nil)
+	start := make(chan struct{})
+	first := make(chan *WorkerPool, 1)
+	go func() {
+		<-start
+		first <- manager.WorkerPool()
+	}()
+	close(start)
+	if err := manager.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// 首次访问与关闭谁先完成都合法，两种顺序下都不能留下可接单的池。
+	for _, pool := range []*WorkerPool{await(t, first), manager.WorkerPool()} {
+		if err := pool.Submit(func() {}); !errors.Is(err, ErrPoolClosed) {
+			t.Fatalf("submit after shutdown = %v, want ErrPoolClosed", err)
+		}
+	}
+}
+
 func TestLegacyGlobalAPILifecycleAndConfigurationFreeze(t *testing.T) {
 	defaultServerManagerMu.Lock()
 	originalConfig, originalManager := *defaultServer, defaultServerManager

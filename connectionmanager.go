@@ -34,6 +34,11 @@ func (m *ConnectionManager) RangeConnections(handler func(IConnection)) {
 
 // TryAdd atomically admits a long connection under the same budget as HTTP requests.
 func (m *ConnectionManager) TryAdd(conn IConnection) bool {
+	return m.tryAdd(conn, nil)
+}
+
+// An owning Serve call is notified after the registration and its hooks are released.
+func (m *ConnectionManager) tryAdd(conn IConnection, finished func()) bool {
 	if conn == nil {
 		return false
 	}
@@ -58,6 +63,9 @@ func (m *ConnectionManager) TryAdd(conn IConnection) bool {
 	m.mu.Unlock()
 	go func() {
 		defer m.wg.Done()
+		if finished != nil {
+			defer finished()
+		}
 		defer m.removeEntry(entry)
 		defer conn.Close()
 		defer m.manager.messages.GetErrCapture(conn)

@@ -32,8 +32,7 @@ type ServerManager struct {
 	config       CustomServer
 	connections  *ConnectionManager
 	messages     *MsgHandler
-	poolOnce     sync.Once
-	pool         *WorkerPool
+	pool         atomic.Pointer[WorkerPool]
 	ctx          context.Context
 	cancel       context.CancelFunc
 	mu           sync.Mutex
@@ -98,13 +97,24 @@ func (m *ServerManager) Config() AppConf                 { return m.config.AppCo
 func (m *ServerManager) MsgHandler() *MsgHandler         { return m.messages }
 func (m *ServerManager) ConnManager() *ConnectionManager { return m.connections }
 func (m *ServerManager) WorkerPool() *WorkerPool {
-	m.poolOnce.Do(func() {
-		m.pool = newWorkerPool(m.config.AppConf.WorkerPoolSize, m.config.AppConf.WorkerTaskMaxLen, m.messages)
-		if m.IsClose() {
-			m.pool.Stop()
-		}
-	})
-	return m.pool
+	if pool := m.pool.Load(); pool != nil {
+		return pool
+	}
+	// 与 StopAll 共用锁，确保关停开始后不会再创建工作协程。
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if pool := m.pool.Load(); pool != nil {
+		return pool
+	}
+	conf := m.config.AppConf
+	var pool *WorkerPool
+	if m.IsClose() {
+		pool = newStoppedWorkerPool(int32(workerCount(conf.WorkerPoolSize)), 0)
+	} else {
+		pool = newWorkerPool(conf.WorkerPoolSize, conf.WorkerTaskMaxLen, m.messages)
+	}
+	m.pool.Store(pool)
+	return pool
 }
 
 func GetInstanceServerManager() *ServerManager { return getDefaultServerManager() }
@@ -212,7 +222,11 @@ func (m *ServerManager) finish() {
 	m.shutdownOnce.Do(func() {
 		m.connections.ClearConn()
 		m.connections.Wait()
-		m.WorkerPool().Stop()
+		// 未用过工作池就跳过。已创建的池排空后，只保留关闭状态和统计。
+		if pool := m.pool.Load(); pool != nil && len(pool.workers) != 0 {
+			pool.Stop()
+			m.pool.Store(newStoppedWorkerPool(pool.maxWorkers, pool.totalSubmitted.Load()))
+		}
 		m.waitGroup.Wait()
 		close(m.done)
 	})

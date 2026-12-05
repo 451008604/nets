@@ -237,7 +237,9 @@ func TestHTTPAndStreamShareRouterAndLifecycle(t *testing.T) {
 
 func TestWebSocketRejectsOversizedFrame(t *testing.T) {
 	r := testServerManager(t, func(conf *AppConf) { conf.MaxPackSize = 32 })
-	server := httptest.NewServer(r.GetServerWS().(*serverWS).handler())
+	scope := newServeScope(r.ConnManager())
+	defer scope.closeAndWait()
+	server := httptest.NewServer(r.GetServerWS().(*serverWS).handler(scope))
 	defer server.Close()
 	conn, response, err := websocket.DefaultDialer.Dial("ws"+server.URL[4:], nil)
 	if response != nil {

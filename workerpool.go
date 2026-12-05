@@ -33,17 +33,21 @@ type WorkerPool struct {
 	mu             sync.RWMutex
 	capture        *MsgHandler
 	nextIdx        uint64
-	totalSubmitted int64
+	totalSubmitted atomic.Int64
 }
 
 func GetInstanceWorkerPool() *WorkerPool { return getDefaultServerManager().WorkerPool() }
 func NewWorkerPool(size, capacity uint) *WorkerPool {
 	return newWorkerPool(size, capacity, NewMsgHandler())
 }
-func newWorkerPool(size, capacity uint, capture *MsgHandler) *WorkerPool {
+func workerCount(size uint) uint {
 	if size == 0 {
-		size = uint(runtime.NumCPU() * 10)
+		return uint(runtime.NumCPU() * 10)
 	}
+	return size
+}
+func newWorkerPool(size, capacity uint, capture *MsgHandler) *WorkerPool {
+	size = workerCount(size)
 	if capacity == 0 {
 		capacity = 10
 	}
@@ -56,6 +60,12 @@ func newWorkerPool(size, capacity uint, capture *MsgHandler) *WorkerPool {
 	}
 	return p
 }
+func newStoppedWorkerPool(capacity int32, submitted int64) *WorkerPool {
+	p := &WorkerPool{maxWorkers: capacity, done: make(chan struct{})}
+	p.totalSubmitted.Store(submitted)
+	p.Stop()
+	return p
+}
 func (p *WorkerPool) runTask(task func()) {
 	defer p.capture.GetErrCapture(nil)
 	task()
@@ -66,10 +76,7 @@ func (p *WorkerPool) worker(idx int) {
 	for {
 		select {
 		case task := <-p.workers[idx]:
-			select {
-			case p.space[idx] <- struct{}{}:
-			default:
-			}
+			p.notifySpace(idx)
 			p.runTask(task)
 		case <-p.done:
 			for {
@@ -83,14 +90,29 @@ func (p *WorkerPool) worker(idx int) {
 		}
 	}
 }
+func (p *WorkerPool) notifySpace(idx int) {
+	queue := p.workers[idx]
+	if len(queue) == cap(queue) {
+		return
+	}
+	select {
+	case p.space[idx] <- struct{}{}:
+	default:
+	}
+}
 func (p *WorkerPool) submit(ctx context.Context, task func(), idx int, block bool) error {
 	if task == nil {
 		return ErrInvalidTask
 	}
+	notified := false
 	for {
 		p.mu.RLock()
 		if err := ctx.Err(); err != nil {
 			p.mu.RUnlock()
+			// 被唤醒的提交者取消时，把尚可使用的空位转告下一个等待者。
+			if notified {
+				p.notifySpace(idx)
+			}
 			return err
 		}
 		select {
@@ -99,10 +121,15 @@ func (p *WorkerPool) submit(ctx context.Context, task func(), idx int, block boo
 			return ErrPoolClosed
 		default:
 		}
+		// 已关闭的句柄没有任务队列，先检查关闭状态再访问队列。
 		select {
 		case p.workers[idx] <- task:
-			atomic.AddInt64(&p.totalSubmitted, 1)
+			p.totalSubmitted.Add(1)
 			p.mu.RUnlock()
+			// 多次出队可能合并成一次通知，有剩余空位就继续唤醒等待者。
+			if notified {
+				p.notifySpace(idx)
+			}
 			return nil
 		default:
 			p.mu.RUnlock()
@@ -116,11 +143,12 @@ func (p *WorkerPool) submit(ctx context.Context, task func(), idx int, block boo
 		case <-p.done:
 			return ErrPoolClosed
 		case <-p.space[idx]:
+			notified = true
 		}
 	}
 }
 func (p *WorkerPool) workerIndex(id int) int {
-	idx := id % len(p.workers)
+	idx := id % max(1, len(p.workers))
 	if idx < 0 {
 		idx = -idx
 	}
@@ -156,9 +184,12 @@ func (p *WorkerPool) Pending() int {
 	return total
 }
 func (p *WorkerPool) Stats() WorkerPoolStats {
-	return WorkerPoolStats{atomic.LoadInt32(&p.activeWorkers), p.Pending(), p.maxWorkers, atomic.LoadInt64(&p.totalSubmitted)}
+	return WorkerPoolStats{atomic.LoadInt32(&p.activeWorkers), p.Pending(), p.maxWorkers, p.totalSubmitted.Load()}
 }
 func (p *WorkerPool) nextWorker() int {
+	if len(p.workers) == 0 {
+		return 0
+	}
 	return int(atomic.AddUint64(&p.nextIdx, 1) % uint64(len(p.workers)))
 }
 func (p *WorkerPool) HashWorkerId(key string) int {

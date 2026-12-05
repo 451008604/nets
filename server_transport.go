@@ -7,10 +7,70 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 )
 
+// Each Serve call owns its accepted connections, even when several calls share a manager.
+type serveScope struct {
+	manager *ConnectionManager
+	mu      sync.Mutex
+	active  map[IConnection]struct{}
+	wg      sync.WaitGroup
+}
+
+func newServeScope(manager *ConnectionManager) *serveScope {
+	return &serveScope{manager: manager, active: make(map[IConnection]struct{})}
+}
+
+// HTTP shutdown stops tracking a hijacked socket before Upgrade returns.
+func (s *serveScope) beginUpgrade() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active == nil {
+		return false
+	}
+	s.wg.Add(1)
+	return true
+}
+
+func (s *serveScope) add(ctx context.Context, conn IConnection) {
+	s.mu.Lock()
+	// Cancellation may happen during an upgrade, before asynchronous cleanup starts.
+	if ctx.Err() != nil || s.active == nil {
+		s.mu.Unlock()
+		conn.Close()
+		return
+	}
+	s.active[conn] = struct{}{}
+	s.wg.Add(1)
+	s.mu.Unlock()
+	finished := func() {
+		s.mu.Lock()
+		delete(s.active, conn)
+		s.mu.Unlock()
+		s.wg.Done()
+	}
+	if !s.manager.tryAdd(conn, finished) {
+		finished()
+	}
+}
+
+func (s *serveScope) closeAndWait() {
+	s.mu.Lock()
+	// Detach the map so concurrent completions cannot change this snapshot.
+	active := s.active
+	s.active = nil
+	s.mu.Unlock()
+	for conn := range active {
+		conn.Close()
+	}
+	s.wg.Wait()
+}
+
 func serveConnections(ctx context.Context, listener net.Listener, factory func(net.Conn) IConnection, manager *ConnectionManager) error {
+	scope := newServeScope(manager)
+	defer scope.closeAndWait()
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { defer close(done); <-ctx.Done(); _ = listener.Close() }()
@@ -27,7 +87,7 @@ func serveConnections(ctx context.Context, listener net.Listener, factory func(n
 			_ = conn.Close()
 			continue
 		}
-		manager.TryAdd(factory(conn))
+		scope.add(ctx, factory(conn))
 	}
 }
 

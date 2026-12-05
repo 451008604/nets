@@ -3,13 +3,92 @@ package main
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"testing/iotest"
+	"testing/synctest"
 	"time"
 
 	"github.com/gorilla/websocket"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestHTTPClientReadExitsAfterWriteFailure(t *testing.T) {
+	failure := errors.New("injected HTTP failure")
+	for _, stage := range []string{"post", "response-body"} {
+		t.Run(stage, func(t *testing.T) {
+			client := NewHTTPClient("http://example.test/")
+			client.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+				if stage == "post" {
+					return nil, failure
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(iotest.ErrReader(failure))}, nil
+			})
+			started := make(chan struct{})
+			exited := make(chan error, 1)
+			go func() {
+				close(started)
+				_, err := client.Read(make([]byte, 16))
+				exited <- err
+			}()
+			<-started
+			if err := client.Write(1, []byte("hello")); !errors.Is(err, failure) {
+				t.Fatalf("Write = %v, want injected failure", err)
+			}
+			if err := client.Close(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-exited:
+				if !errors.Is(err, net.ErrClosed) {
+					t.Fatalf("Read = %v, want closed client", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("Read still blocked after Write failed and Close returned")
+			}
+		})
+	}
+}
+
+func TestHTTPClientResponseHandoff(t *testing.T) {
+	for _, action := range []string{"read", "close"} {
+		t.Run(action, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client := NewHTTPClient("http://example.test/")
+				defer client.Close()
+				client.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("reply"))}, nil
+				})
+				result := make(chan error, 1)
+				go func() { result <- client.Write(1, nil) }()
+				synctest.Wait()
+				if action == "close" {
+					client.Close()
+					if err := <-result; !errors.Is(err, net.ErrClosed) {
+						t.Fatalf("Write = %v, want closed client", err)
+					}
+					return
+				}
+				buf := make([]byte, 16)
+				n, err := client.Read(buf)
+				if err != nil || string(buf[:n]) != "reply" {
+					t.Fatalf("Read = %q, %v", buf[:n], err)
+				}
+				if err := <-result; err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
 
 func TestHTTPSAndWSSUseIndependentTLSNegotiation(t *testing.T) {
 	upgrader := websocket.Upgrader{}

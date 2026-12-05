@@ -50,14 +50,12 @@ func newConnectionBase(server IServer, parent context.Context, queued bool) *Con
 }
 func (c *ConnectionBase) managerOwner() *ServerManager { return c.manager }
 func (c *ConnectionBase) Open() {
-	readerDone := make(chan struct{})
-	readerStarted := false
+	var writer sync.WaitGroup
 	opened := false
 	defer func() {
+		// Interrupt a blocked write before waiting for connection work to finish.
 		c.Close()
-		if readerStarted {
-			<-readerDone
-		}
+		writer.Wait()
 		c.tasks.Wait()
 		if opened {
 			c.manager.connections.GetConnClosed(c.conn)
@@ -85,12 +83,18 @@ func (c *ConnectionBase) Open() {
 		}
 	}
 	opened = true
+	// Drain the send queue while the opened hook runs. Reads wait for its setup.
+	writer.Go(c.writeHandler)
 	c.manager.connections.GetConnOpened(c.conn)
 	if c.IsClose() {
 		return
 	}
-	readerStarted = true
-	go func() { defer close(readerDone); c.readHandler() }()
+	c.readHandler()
+}
+
+func (c *ConnectionBase) writeHandler() {
+	defer c.Close()
+	defer c.manager.messages.GetErrCapture(c.conn)
 	var writeDeadline time.Time
 	timeout := time.Duration(c.manager.config.AppConf.ConnRWTimeOut) * time.Second
 	for {

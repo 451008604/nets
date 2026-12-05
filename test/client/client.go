@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -209,9 +210,10 @@ func (c *KCPClient) Close() error {
 
 type HTTPClient struct {
 	url     string
-	resp    *http.Response
 	client  *http.Client
-	respBuf chan string
+	respBuf chan []byte
+	ctx     context.Context
+	cancel  context.CancelFunc
 }
 
 func NewHTTPClient(addr string) *HTTPClient {
@@ -221,36 +223,47 @@ func NewHTTPClient(addr string) *HTTPClient {
 		transport.TLSClientConfig = clientTLSConfig.Clone()
 		client.Transport = transport
 	}
-	return &HTTPClient{url: addr, client: client, respBuf: make(chan string)}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &HTTPClient{url: addr, client: client, respBuf: make(chan []byte), ctx: ctx, cancel: cancel}
 }
 
 func (c *HTTPClient) Write(msgId int16, data []byte) error {
 	marshal, _ := json.Marshal(Message{Id: uint16(msgId), DataLen: uint16(len(data)), Data: data})
-	resp, err := c.client.Post(c.url, "application/json", strings.NewReader(string(marshal)))
+	req, err := http.NewRequestWithContext(c.ctx, http.MethodPost, c.url, bytes.NewReader(marshal))
 	if err != nil {
 		return err
 	}
-	c.resp = resp
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return err
+	}
 	body, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	if err != nil {
 		return err
 	}
-	c.respBuf <- string(body)
-	return nil
+	select {
+	case c.respBuf <- body:
+		return nil
+	case <-c.ctx.Done():
+		return net.ErrClosed
+	}
 }
 
 func (c *HTTPClient) Read(buf []byte) (int, error) {
-	str := []byte(<-c.respBuf)
-	n := copy(buf, str)
-	return n, nil
+	select {
+	case body := <-c.respBuf:
+		return copy(buf, body), nil
+	case <-c.ctx.Done():
+		return 0, net.ErrClosed
+	}
 }
 
 func (c *HTTPClient) Close() error {
-	if c.resp != nil {
-		_ = c.resp.Body.Close()
-	}
-	if clientTLSConfig != nil {
+	// 写入失败时不会有响应；关闭客户端要同时唤醒等待读取的协程。
+	c.cancel()
+	if c.client.Transport != nil {
 		c.client.CloseIdleConnections()
 	}
 	return nil
